@@ -8,7 +8,6 @@ if(
 } 
 console.log("API Key present:", !!secrets.alpacaApiKey);
 console.log("Secret Key present:", !!secrets.alpacaSecretKey);
-console.log("API Key value:", secrets.alpacaApiKey);
 
 
 const alpacaRequest = Functions.makeHttpRequest({ 
@@ -21,7 +20,7 @@ const alpacaRequest = Functions.makeHttpRequest({
 });
 
 const response = await Promise.all([alpacaRequest]);
-console.log("Alpaca Response Status:", response);
+console.log("Alpaca Response Status:", response[0].status);
 
 const portfolioBalance = response[0].data.portfolio_value; // ← get first element of array
 console.log("Alpaca Portfolio Value:", `$${ portfolioBalance}`);
