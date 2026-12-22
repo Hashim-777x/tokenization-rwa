@@ -187,6 +187,40 @@ contract dTSLATest is Test {
         assertEq(MockRouter(ROUTER).lastData(), expected.encodeCBOR());
     }
 
+    function test_redeem_successBurnsTokens() public {
+        _giveTokens(alice, 5e18);
+        vm.prank(alice);
+        token.sendRedeemRequest(2e18);
+        assertEq(token.balanceOf(alice), 3e18); // Taken up front, so alice can't spend them twice
+
+        _fulfill(bytes32(uint256(2)), 200e6);
+        assertEq(token.totalSupply(), 3e18);
+        assertEq(token.getPendingWithdrawlAmount(alice), 200e6);
+    }
+
+    function test_redeem_failureReturnsTokens() public {
+        _giveTokens(alice, 5e18);
+        vm.prank(alice);
+        token.sendRedeemRequest(2e18);
+
+        _fulfill(bytes32(uint256(2)), 0);
+        assertEq(token.balanceOf(alice), 5e18);
+        assertEq(token.totalSupply(), 5e18);
+        assertEq(token.getPendingWithdrawlAmount(alice), 0);
+    }
+
+    function test_redeem_pendingTokensStillNeedCollateral() public {
+        _giveTokens(alice, 5e18);
+        vm.prank(alice);
+        token.sendRedeemRequest(5e18);
+
+        // $1000 backs 5 tokens at 200%. Minting 5 more must fail, because
+        // alice's 5 come back if her redemption fails.
+        bytes32 requestId = token.sendMintRequest(5e18);
+        vm.expectRevert(dTSLA.dTSLA__NotEnoughCollateral.selector);
+        _fulfill(requestId, 1000e18);
+    }
+
     function test_withdraw_revertsWhenContractHasNoUsdc() public {
         _giveTokens(alice, 2e18);
         vm.prank(alice);

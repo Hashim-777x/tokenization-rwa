@@ -105,17 +105,19 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
 
         bytes32 requestId = _sendRequest(req.encodeCBOR(), i_subId, GAS_LIMIT, DON_ID);
         s_requestIdToRequest[requestId] = dTslaRequest(amountdTsla, msg.sender, MinOrRedeem.redeem);
-        _burn(msg.sender, amountdTsla); // Burn the dTSLA tokens immediately to prevent double spending while waiting for Oracle response
+        // Hold the tokens here until the oracle responds. The user can't spend them twice, and
+        // they stay in totalSupply(), so mints in the meantime still count them as needing collateral.
+        _transfer(msg.sender, address(this), amountdTsla);
     }
 
     function _redeemFulFillRequest(bytes32 requestId, bytes memory response) internal {
         uint256 usdcAmount = uint256(bytes32(response)); // The redeem script must return USDC with 6 decimals
-        // In a real implementation, you would transfer USDC to the user here using an ERC
+        uint256 amountOfdTsla = s_requestIdToRequest[requestId].amountOfToken;
         if (usdcAmount == 0) {
-            uint256 amountOfdTSLABurned = s_requestIdToRequest[requestId].amountOfToken;
-            _mint(s_requestIdToRequest[requestId].requester, amountOfdTSLABurned); // If redemption fails, mint the dTSLA back to the user
+            _transfer(address(this), s_requestIdToRequest[requestId].requester, amountOfdTsla); // If redemption fails, return the dTSLA to the user
             return;
         }
+        _burn(address(this), amountOfdTsla);
         s_userToWithdrawlAmount[s_requestIdToRequest[requestId].requester] += usdcAmount; // Track the amount of USDC the user can withdraw
     }
 
