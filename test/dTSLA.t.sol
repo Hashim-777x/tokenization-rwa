@@ -45,6 +45,11 @@ contract dTSLATest is Test {
         token.handleOracleFulfillment(requestId, abi.encode(value), "");
     }
 
+    function _fulfillWithError(bytes32 requestId) private {
+        vm.prank(ROUTER);
+        token.handleOracleFulfillment(requestId, "", "API down");
+    }
+
     /// @dev Mints to the owner with ample collateral, then hands the tokens to `to`.
     function _giveTokens(address to, uint256 amount) private {
         bytes32 requestId = token.sendMintRequest(amount);
@@ -90,6 +95,65 @@ contract dTSLATest is Test {
         bytes32 requestId = token.sendMintRequest(1e18);
         vm.expectRevert(FunctionsClient.OnlyRouterCanFulfill.selector);
         token.handleOracleFulfillment(requestId, abi.encode(1000e18), "");
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                        EVENTS AND ORACLE ERRORS
+    //////////////////////////////////////////////////////////////*/
+
+    function test_oracleError_mintKeepsLastBalanceAndEmitsReason() public {
+        _fulfill(token.sendMintRequest(1e18), 1000e18);
+        bytes32 requestId = token.sendMintRequest(1e18);
+
+        vm.expectEmit(address(token));
+        emit dTSLA.RequestFailed(requestId, "API down");
+        _fulfillWithError(requestId);
+
+        assertEq(token.totalSupply(), 1e18);
+        assertEq(token.getPortfolioBalance(), 1000e18);
+    }
+
+    function test_oracleError_redeemReturnsTokensAndEmitsReason() public {
+        _giveTokens(alice, 2e18);
+        vm.prank(alice);
+        token.sendRedeemRequest(2e18);
+
+        vm.expectEmit(address(token));
+        emit dTSLA.RequestFailed(bytes32(uint256(2)), "API down");
+        _fulfillWithError(bytes32(uint256(2)));
+
+        assertEq(token.balanceOf(alice), 2e18);
+    }
+
+    function test_events_mint() public {
+        bytes32 requestId = bytes32(uint256(1));
+        vm.expectEmit(address(token));
+        emit dTSLA.MintRequested(requestId, address(this), 1e18);
+        token.sendMintRequest(1e18);
+
+        vm.expectEmit(address(token));
+        emit dTSLA.MintFulfilled(requestId, address(this), 1e18);
+        _fulfill(requestId, 1000e18);
+    }
+
+    function test_events_redeemAndWithdraw() public {
+        _giveTokens(alice, 2e18);
+        USDC.mint(address(token), 200e6);
+        bytes32 requestId = bytes32(uint256(2));
+
+        vm.expectEmit(address(token));
+        emit dTSLA.RedeemRequested(requestId, alice, 2e18);
+        vm.prank(alice);
+        token.sendRedeemRequest(2e18);
+
+        vm.expectEmit(address(token));
+        emit dTSLA.RedeemFulfilled(requestId, alice, 200e6);
+        _fulfill(requestId, 200e6);
+
+        vm.expectEmit(address(token));
+        emit dTSLA.Withdrawn(alice, 200e6);
+        vm.prank(alice);
+        token.withdraw();
     }
 
     /*//////////////////////////////////////////////////////////////

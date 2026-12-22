@@ -17,6 +17,13 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     error dTSLA__InvalidPrice();
     error dTSLA__StalePrice();
 
+    event MintRequested(bytes32 indexed requestId, address indexed requester, uint256 amountOfToken);
+    event MintFulfilled(bytes32 indexed requestId, address indexed requester, uint256 amountOfToken);
+    event RedeemRequested(bytes32 indexed requestId, address indexed requester, uint256 amountOfToken);
+    event RedeemFulfilled(bytes32 indexed requestId, address indexed requester, uint256 usdcAmount);
+    event RequestFailed(bytes32 indexed requestId, bytes err);
+    event Withdrawn(address indexed user, uint256 usdcAmount);
+
     enum MinOrRedeem {
         mint,
         redeem
@@ -73,6 +80,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         req.addDONHostedSecrets(donHostedSecretsSlotID, donHostedSecretsVersion);
         bytes32 requestId = _sendRequest(req.encodeCBOR(), i_subId, GAS_LIMIT, DON_ID);
         s_requestIdToRequest[requestId] = dTslaRequest(amount, msg.sender, MinOrRedeem.mint);
+        emit MintRequested(requestId, msg.sender, amount);
         return requestId;
     }
 
@@ -89,6 +97,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         if (amountOfTokensToMint != 0) {
             _mint(s_requestIdToRequest[requestId].requester, amountOfTokensToMint);
         }
+        emit MintFulfilled(requestId, s_requestIdToRequest[requestId].requester, amountOfTokensToMint);
     }
 
     function sendRedeemRequest(uint256 amountdTsla) external {
@@ -108,17 +117,19 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         // Hold the tokens here until the oracle responds. The user can't spend them twice, and
         // they stay in totalSupply(), so mints in the meantime still count them as needing collateral.
         _transfer(msg.sender, address(this), amountdTsla);
+        emit RedeemRequested(requestId, msg.sender, amountdTsla);
     }
 
     function _redeemFulFillRequest(bytes32 requestId, bytes memory response) internal {
         uint256 usdcAmount = uint256(bytes32(response)); // The redeem script must return USDC with 6 decimals
-        uint256 amountOfdTsla = s_requestIdToRequest[requestId].amountOfToken;
         if (usdcAmount == 0) {
-            _transfer(address(this), s_requestIdToRequest[requestId].requester, amountOfdTsla); // If redemption fails, return the dTSLA to the user
+            _failRequest(requestId, "");
             return;
         }
-        _burn(address(this), amountOfdTsla);
-        s_userToWithdrawlAmount[s_requestIdToRequest[requestId].requester] += usdcAmount; // Track the amount of USDC the user can withdraw
+        dTslaRequest memory request = s_requestIdToRequest[requestId];
+        _burn(address(this), request.amountOfToken);
+        s_userToWithdrawlAmount[request.requester] += usdcAmount; // Track the amount of USDC the user can withdraw
+        emit RedeemFulfilled(requestId, request.requester, usdcAmount);
     }
 
     function withdraw() external {
@@ -129,22 +140,27 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         if (!success) {
             revert dTSLA__FailedToTransferUSDC();
         }
+        emit Withdrawn(msg.sender, amountToWithdraw);
     }
 
     // This function is called by the Chainlink Oracle when it has the result of the request
-    function fulfillRequest(
-        bytes32 requestId,
-        bytes memory response,
-        bytes memory /*err*/
-    )
-        internal
-        override
-    {
-        if (s_requestIdToRequest[requestId].minOrRedeem == MinOrRedeem.mint) {
+    function fulfillRequest(bytes32 requestId, bytes memory response, bytes memory err) internal override {
+        if (err.length > 0) {
+            _failRequest(requestId, err);
+        } else if (s_requestIdToRequest[requestId].minOrRedeem == MinOrRedeem.mint) {
             _mintFulFillRequest(requestId, response);
         } else {
             _redeemFulFillRequest(requestId, response);
         }
+    }
+
+    // Nothing was minted for a failed mint, but a failed redemption must return the held tokens
+    function _failRequest(bytes32 requestId, bytes memory err) internal {
+        dTslaRequest memory request = s_requestIdToRequest[requestId];
+        if (request.minOrRedeem == MinOrRedeem.redeem) {
+            _transfer(address(this), request.requester, request.amountOfToken);
+        }
+        emit RequestFailed(requestId, err);
     }
 
     function _getCollateralRatioAdjustedTotalBalance(uint256 amountOfTokensToMint) internal view returns (uint256) {
