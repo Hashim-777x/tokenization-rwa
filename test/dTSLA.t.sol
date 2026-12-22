@@ -4,12 +4,15 @@ pragma solidity 0.8.25;
 import {Test} from "forge-std/Test.sol";
 import {IERC20Errors} from "openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol";
 import {FunctionsClient} from "@chainlink/contracts/src/v0.8/functions/dev/v1_0_0/FunctionsClient.sol";
+import {FunctionsRequest} from "@chainlink/contracts/src/v0.8/functions/dev/v1_0_0/libraries/FunctionsRequest.sol";
 import {dTSLA} from "../src/dTSLA.sol";
 import {MockRouter} from "./mocks/MockRouter.sol";
 import {MockPriceFeed} from "./mocks/MockPriceFeed.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 
 contract dTSLATest is Test {
+    using FunctionsRequest for FunctionsRequest.Request;
+
     // dTSLA hardcodes these Sepolia addresses, so the mocks are placed at them.
     address private constant ROUTER = 0xb83E47C2bC239B3bf370bc41e1459A34b41238D0;
     MockPriceFeed private constant TSLA_FEED = MockPriceFeed(0xc59E3633BAAC79493d908e63626716e204A45EdF);
@@ -167,7 +170,65 @@ contract dTSLATest is Test {
 
     function test_usdcValue_goesUpWhenUsdcPriceGoesDown() public {
         USDC_FEED.set(0.5e8, block.timestamp); // $0.50
-        assertEq(token.getUsdcValueOfUsd(100e18), 200e18); // $100 buys 200 USDC
+        assertEq(token.getUsdcValueOfUsd(100e18), 200e6); // $100 buys 200 USDC
+    }
+
+    function test_redeem_sendsOracleTheAmountInUsdcDecimals() public {
+        _giveTokens(alice, 2e18);
+        vm.prank(alice);
+        token.sendRedeemRequest(2e18);
+
+        FunctionsRequest.Request memory expected;
+        expected.initializeRequestForInlineJavaScript("redeem source");
+        string[] memory args = new string[](2);
+        args[0] = "2000000000000000000"; // 2 dTSLA, 18 decimals
+        args[1] = "200000000"; // 200 USDC, 6 decimals
+        expected.setArgs(args);
+        assertEq(MockRouter(ROUTER).lastData(), expected.encodeCBOR());
+    }
+
+    function test_withdraw_revertsWhenContractHasNoUsdc() public {
+        _giveTokens(alice, 2e18);
+        vm.prank(alice);
+        token.sendRedeemRequest(2e18);
+        _fulfill(bytes32(uint256(2)), 200e6);
+
+        vm.prank(alice);
+        vm.expectRevert(
+            abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, address(token), 0, 200e6)
+        );
+        token.withdraw();
+        assertEq(token.getPendingWithdrawlAmount(alice), 200e6); // The claim survives the revert
+    }
+
+    /// @dev Redeems and withdraws at any price. The payout must never be worth more
+    /// than the redeemed tokens, and rounding may cost less than 0.000001 USDC.
+    function testFuzz_redeem_paysTokenValueRoundedDown(uint256 amount, uint256 tslaPrice, uint256 usdcPrice) public {
+        amount = bound(amount, 100e18, 1_000_000e18);
+        tslaPrice = bound(tslaPrice, 2e8, 10_000e8);
+        usdcPrice = bound(usdcPrice, 0.5e8, 2e8);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        TSLA_FEED.set(int256(tslaPrice), block.timestamp);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        USDC_FEED.set(int256(usdcPrice), block.timestamp);
+
+        _giveTokens(alice, amount);
+        uint256 usdValue = token.getUsdValueOfTsla(amount);
+        uint256 payout = token.getUsdcValueOfUsd(usdValue);
+        USDC.mint(address(token), payout);
+
+        vm.startPrank(alice);
+        token.sendRedeemRequest(amount);
+        vm.stopPrank();
+        _fulfill(bytes32(uint256(2)), payout);
+        vm.prank(alice);
+        token.withdraw();
+
+        assertEq(token.balanceOf(alice), 0);
+        assertEq(USDC.balanceOf(alice), payout);
+        // Cross-multiplied so the check itself does no rounding
+        assertLe(payout * token.getUsdcPrice(), usdValue * 1e6);
+        assertGt((payout + 1) * token.getUsdcPrice(), usdValue * 1e6);
     }
 
     function test_redeem_revertsWhenBalanceTooLow() public {

@@ -38,7 +38,8 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     mapping(bytes32 requestId => dTslaRequest request) private s_requestIdToRequest; // Mapping to track pending requests by their ID
     mapping(address user => uint256 pendingWithdrawlAmount) private s_userToWithdrawlAmount; // Mapping to track the amount of USDC a user can withdraw after redeeming dTSLA
 
-    uint256 constant PRECISION = 1e18; // USDC has 6 decimals
+    uint256 constant PRECISION = 1e18; // dTSLA amounts, prices and USD values have 18 decimals
+    uint256 constant USDC_PRECISION = 1e6; // USDC has 6 decimals
     address constant SEPOLIA_FUNCTIONS_ROUTER = 0xb83E47C2bC239B3bf370bc41e1459A34b41238D0; // address for the Sepolia Oracle
     bytes32 constant DON_ID = hex"66756e2d657468657265756d2d7365706f6c69612d3100000000000000000000";
     uint32 constant GAS_LIMIT = 3_000_000; // Collateral ratio (e.g., 150% collateralization)
@@ -49,7 +50,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     address constant SEPOLIA_USDC = 0xbAEA218C8EE122960D54c63CF03C098723e82fB0; //0x0e9775857D16Ab2CCD25D380f3eFCED861d11153 // contract address for USDC on Sepolia testnet
     uint256 constant ADDITIONAL_FEED_PRECISION = 1e10; // Assuming the price feed returns price with 8 decimals
     uint256 constant MAX_PRICE_AGE = 25 hours; // The USDC feed updates at least every 24 hours, plus 1 hour of slack
-    uint256 constant MINIMUM_WITHDRAWL_AMOUNT = 100e18; // Minimum amount of dTSLA that can be redeemed (e.g., 10 dTSLA)
+    uint256 constant MINIMUM_WITHDRAWL_AMOUNT = 100e6; // Smallest redemption, in USDC (100 USDC)
     uint64 immutable i_subId; // Chainlink subscription ID for billing
     // The source code for the Chainlink Functions request to redeem
 
@@ -91,15 +92,15 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     }
 
     function sendRedeemRequest(uint256 amountdTsla) external {
-        uint256 amountTslaInUsd = getUsdcValueOfUsd(getUsdValueOfTsla(amountdTsla)); // Convert dTSLA amount to USD value}
-        if (amountTslaInUsd < MINIMUM_WITHDRAWL_AMOUNT) {
+        uint256 amountTslaInUsdc = getUsdcValueOfUsd(getUsdValueOfTsla(amountdTsla)); // dTSLA -> USD -> USDC
+        if (amountTslaInUsdc < MINIMUM_WITHDRAWL_AMOUNT) {
             revert dTSLA__DOesNotMeetMinimumWithdrawlAmount();
         }
         FunctionsRequest.Request memory req;
         req.initializeRequestForInlineJavaScript(s_redeemSourceCode);
         string[] memory args = new string[](2);
         args[0] = amountdTsla.toString();
-        args[1] = amountTslaInUsd.toString();
+        args[1] = amountTslaInUsdc.toString();
         req.setArgs(args);
 
         bytes32 requestId = _sendRequest(req.encodeCBOR(), i_subId, GAS_LIMIT, DON_ID);
@@ -108,7 +109,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     }
 
     function _redeemFulFillRequest(bytes32 requestId, bytes memory response) internal {
-        uint256 usdcAmount = uint256(bytes32(response));
+        uint256 usdcAmount = uint256(bytes32(response)); // The redeem script must return USDC with 6 decimals
         // In a real implementation, you would transfer USDC to the user here using an ERC
         if (usdcAmount == 0) {
             uint256 amountOfdTSLABurned = s_requestIdToRequest[requestId].amountOfToken;
@@ -156,7 +157,8 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     }
 
     function getUsdcValueOfUsd(uint256 usdAmount) public view returns (uint256) {
-        return (usdAmount * PRECISION) / getUsdcPrice(); // Convert USD value to USDC amount
+        // usdAmount and the price have 18 decimals, so those cancel out and the result has USDC's 6
+        return (usdAmount * USDC_PRECISION) / getUsdcPrice();
     }
 
     function getUsdValueOfTsla(uint256 tslaAmount) public view returns (uint256) {
