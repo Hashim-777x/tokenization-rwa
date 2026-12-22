@@ -14,7 +14,7 @@ async function uploadSecrets() {
   ];
   const privateKey = process.env.PRIVATE_KEY; // private key of the wallet you want to upload the secrets from
   const rpcUrl = process.env.SEPOLIA_RPC_URL; // rpc url of the network you want to upload the secrets to
-  const secrets = {alpacaKey: process.env.ALPACA_API_KEY, alpacaSecret: process.env.ALPACA_SECRET_KEY}; // secrets you want to upload
+  const secrets = {alpacaApiKey: process.env.ALPACA_API_KEY, alpacaSecretKey: process.env.ALPACA_SECRET_KEY}; // secrets you want to upload
   
   const provider = new ethers.providers.JsonRpcProvider(rpcUrl);
   const wallet = new ethers.Wallet(privateKey);

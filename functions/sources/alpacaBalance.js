@@ -1,7 +1,7 @@
 // ./functions/sources/alpacaBalance.js
 
 if(
-    secrets.alpacaApiKey == "" || secrets.alpacaSecretKey == ""
+    !secrets.alpacaApiKey || !secrets.alpacaSecretKey
 ){
     throw Error("need Alpaca API key and secret key ");
     
