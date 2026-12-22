@@ -14,6 +14,8 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     error dTSLA__NotEnoughCollateral();
     error dTSLA__DOesNotMeetMinimumWithdrawlAmount();
     error dTSLA__FailedToTransferUSDC();
+    error dTSLA__InvalidPrice();
+    error dTSLA__StalePrice();
 
     enum MinOrRedeem {
         mint,
@@ -46,6 +48,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     address constant SEPOLIA_USDC_PRICE_FEED = 0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E;
     address constant SEPOLIA_USDC = 0xbAEA218C8EE122960D54c63CF03C098723e82fB0; //0x0e9775857D16Ab2CCD25D380f3eFCED861d11153 // contract address for USDC on Sepolia testnet
     uint256 constant ADDITIONAL_FEED_PRECISION = 1e10; // Assuming the price feed returns price with 8 decimals
+    uint256 constant MAX_PRICE_AGE = 25 hours; // The USDC feed updates at least every 24 hours, plus 1 hour of slack
     uint256 constant MINIMUM_WITHDRAWL_AMOUNT = 100e18; // Minimum amount of dTSLA that can be redeemed (e.g., 10 dTSLA)
     uint64 immutable i_subId; // Chainlink subscription ID for billing
     // The source code for the Chainlink Functions request to redeem
@@ -161,17 +164,25 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     }
 
     function getTSLAPrice() public view returns (uint256) {
-        // This function would interact with the Chainlink price feed to get the current price of TSLA
-        // For simplicity, let's assume it returns a fixed price for now
-        AggregatorV3Interface pricefeed = AggregatorV3Interface(SEPOLIA_TSLA_PRICE_FEED);
-        (, int256 price,,,) = pricefeed.latestRoundData();
-        return uint256(price) * ADDITIONAL_FEED_PRECISION; // Example: $700 per TSLA share, with 18 decimals
+        return _getPrice(SEPOLIA_TSLA_PRICE_FEED); // Example: $700 per TSLA share, with 18 decimals
     }
 
     function getUsdcPrice() public view returns (uint256) {
-        AggregatorV3Interface pricefeed = AggregatorV3Interface(SEPOLIA_USDC_PRICE_FEED);
-        (, int256 price,,,) = pricefeed.latestRoundData();
-        return uint256(price) * ADDITIONAL_FEED_PRECISION; // Example: $1 per USDC, with 18 decimals
+        return _getPrice(SEPOLIA_USDC_PRICE_FEED); // Example: $1 per USDC, with 18 decimals
+    }
+
+    // Reads a Chainlink feed, rejecting prices that are zero, negative or too old
+    function _getPrice(address feed) internal view returns (uint256) {
+        (, int256 price,, uint256 updatedAt,) = AggregatorV3Interface(feed).latestRoundData();
+        if (price <= 0) {
+            revert dTSLA__InvalidPrice();
+        }
+        if (block.timestamp - updatedAt > MAX_PRICE_AGE) {
+            revert dTSLA__StalePrice();
+        }
+        // casting to 'uint256' is safe because price is checked to be positive above
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint256(price) * ADDITIONAL_FEED_PRECISION;
     }
 
     function getRequest(bytes32 requestId) public view returns (dTslaRequest memory) {

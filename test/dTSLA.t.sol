@@ -90,6 +90,35 @@ contract dTSLATest is Test {
     }
 
     /*//////////////////////////////////////////////////////////////
+                                 PRICES
+    //////////////////////////////////////////////////////////////*/
+
+    function test_price_zeroCannotBeUsedToMint() public {
+        bytes32 requestId = token.sendMintRequest(1_000_000_000e18);
+        TSLA_FEED.set(0, block.timestamp);
+        vm.expectRevert(dTSLA.dTSLA__InvalidPrice.selector);
+        _fulfill(requestId, 1);
+    }
+
+    function test_price_revertsWhenNegative() public {
+        USDC_FEED.set(-1, block.timestamp);
+        vm.expectRevert(dTSLA.dTSLA__InvalidPrice.selector);
+        token.getUsdcPrice();
+    }
+
+    function test_price_staleCannotBeUsedToMint() public {
+        bytes32 requestId = token.sendMintRequest(1e18);
+        TSLA_FEED.set(100e8, block.timestamp - 25 hours - 1);
+        vm.expectRevert(dTSLA.dTSLA__StalePrice.selector);
+        _fulfill(requestId, 1000e18);
+    }
+
+    function test_price_acceptedAtExactlyMaxAge() public {
+        TSLA_FEED.set(100e8, block.timestamp - 25 hours);
+        assertEq(token.getTSLAPrice(), 100e18);
+    }
+
+    /*//////////////////////////////////////////////////////////////
                                TRANSFERS
     //////////////////////////////////////////////////////////////*/
 
