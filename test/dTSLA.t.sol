@@ -13,7 +13,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 contract dTSLATest is Test {
     using FunctionsRequest for FunctionsRequest.Request;
 
-    // dTSLA hardcodes these Sepolia addresses, so the mocks are placed at them.
+    // hardcoded in dTSLA, mocks get etched here
     address private constant ROUTER = 0xb83E47C2bC239B3bf370bc41e1459A34b41238D0;
     MockPriceFeed private constant TSLA_FEED = MockPriceFeed(0xc59E3633BAAC79493d908e63626716e204A45EdF);
     MockPriceFeed private constant USDC_FEED = MockPriceFeed(0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E);
@@ -32,14 +32,9 @@ contract dTSLATest is Test {
         TSLA_FEED.set(100e8, block.timestamp); // $100
         USDC_FEED.set(1e8, block.timestamp); // $1
 
-        // The test contract deploys the token, so it is the owner.
         token = new dTSLA("mint source", 1, "redeem source");
         token.setDonHostedSecretsVersion(123);
     }
-
-    /*//////////////////////////////////////////////////////////////
-                                HELPERS
-    //////////////////////////////////////////////////////////////*/
 
     function _fulfill(bytes32 requestId, uint256 value) private {
         vm.prank(ROUTER);
@@ -51,16 +46,11 @@ contract dTSLATest is Test {
         token.handleOracleFulfillment(requestId, "", "API down");
     }
 
-    /// @dev Mints to the owner with ample collateral, then hands the tokens to `to`.
     function _giveTokens(address to, uint256 amount) private {
         bytes32 requestId = token.sendMintRequest(amount);
         _fulfill(requestId, type(uint128).max);
         assertTrue(token.transfer(to, amount));
     }
-
-    /*//////////////////////////////////////////////////////////////
-                                MINTING
-    //////////////////////////////////////////////////////////////*/
 
     function test_mint_succeedsAtExactly200PercentCollateral() public {
         bytes32 requestId = token.sendMintRequest(1e18);
@@ -75,12 +65,12 @@ contract dTSLATest is Test {
         _fulfill(requestId, 200e18 - 1);
     }
 
-    /// @dev The first mint is the most expensive callback, because every storage slot starts empty.
+    // first mint = worst case, all storage slots start at zero
     function test_mint_callbackFitsInGasLimit() public {
         bytes32 requestId = token.sendMintRequest(1e18);
         uint32 gasLimit = MockRouter(ROUTER).MAX_CALLBACK_GAS();
 
-        // A real callback is its own transaction, so it starts with cold storage
+        // the real callback runs in its own tx, so storage is cold
         vm.cool(address(token));
         vm.cool(address(TSLA_FEED));
         vm.prank(ROUTER);
@@ -121,7 +111,7 @@ contract dTSLATest is Test {
         bytes32 requestId = token.sendMintRequest(1e18);
         _fulfill(requestId, 1000e18);
 
-        // finishMint() used to mint the same request again on every call.
+        // finishMint() used to mint again on every call
         (bool success,) = address(token).call(abi.encodeWithSignature("finishMint()"));
 
         assertFalse(success);
@@ -133,10 +123,6 @@ contract dTSLATest is Test {
         vm.expectRevert(FunctionsClient.OnlyRouterCanFulfill.selector);
         token.handleOracleFulfillment(requestId, abi.encode(1000e18), "");
     }
-
-    /*//////////////////////////////////////////////////////////////
-                        EVENTS AND ORACLE ERRORS
-    //////////////////////////////////////////////////////////////*/
 
     function test_oracleError_mintKeepsLastBalanceAndEmitsReason() public {
         _fulfill(token.sendMintRequest(1e18), 1000e18);
@@ -193,10 +179,6 @@ contract dTSLATest is Test {
         token.withdraw();
     }
 
-    /*//////////////////////////////////////////////////////////////
-                                 PRICES
-    //////////////////////////////////////////////////////////////*/
-
     function test_price_zeroCannotBeUsedToMint() public {
         bytes32 requestId = token.sendMintRequest(1_000_000_000e18);
         TSLA_FEED.set(0, block.timestamp);
@@ -221,10 +203,6 @@ contract dTSLATest is Test {
         TSLA_FEED.set(100e8, block.timestamp - 25 hours);
         assertEq(token.getTSLAPrice(), 100e18);
     }
-
-    /*//////////////////////////////////////////////////////////////
-                               TRANSFERS
-    //////////////////////////////////////////////////////////////*/
 
     function test_transfer_movesBalance() public {
         _giveTokens(alice, 5e18);
@@ -258,15 +236,11 @@ contract dTSLATest is Test {
         token.transferFrom(alice, bob, 1e18);
     }
 
-    /*//////////////////////////////////////////////////////////////
-                               REDEEMING
-    //////////////////////////////////////////////////////////////*/
-
     function test_redeem_revertsBelowMinimum() public {
         _giveTokens(alice, 1e18);
         vm.prank(alice);
         vm.expectRevert(dTSLA.dTSLA__DOesNotMeetMinimumWithdrawlAmount.selector);
-        token.sendRedeemRequest(0.99e18); // $99, and the minimum is $100
+        token.sendRedeemRequest(0.99e18); // $99
     }
 
     function test_usdcValue_goesUpWhenUsdcPriceGoesDown() public {
@@ -292,7 +266,7 @@ contract dTSLATest is Test {
         _giveTokens(alice, 5e18);
         vm.prank(alice);
         token.sendRedeemRequest(2e18);
-        assertEq(token.balanceOf(alice), 3e18); // Taken up front, so alice can't spend them twice
+        assertEq(token.balanceOf(alice), 3e18);
 
         _fulfill(bytes32(uint256(2)), 200e6);
         assertEq(token.totalSupply(), 3e18);
@@ -315,8 +289,7 @@ contract dTSLATest is Test {
         vm.prank(alice);
         token.sendRedeemRequest(5e18);
 
-        // $1000 backs 5 tokens at 200%. Minting 5 more must fail, because
-        // alice's 5 come back if her redemption fails.
+        // $1000 only backs 5 tokens at 200%, and alice's 5 are still pending
         bytes32 requestId = token.sendMintRequest(5e18);
         vm.expectRevert(dTSLA.dTSLA__NotEnoughCollateral.selector);
         _fulfill(requestId, 1000e18);
@@ -333,11 +306,10 @@ contract dTSLATest is Test {
             abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, address(token), 0, 200e6)
         );
         token.withdraw();
-        assertEq(token.getPendingWithdrawlAmount(alice), 200e6); // The claim survives the revert
+        assertEq(token.getPendingWithdrawlAmount(alice), 200e6);
     }
 
-    /// @dev Redeems and withdraws at any price. The payout must never be worth more
-    /// than the redeemed tokens, and rounding may cost less than 0.000001 USDC.
+    // payout is never worth more than the tokens, and loses at most 1 USDC unit to rounding
     function testFuzz_redeem_paysTokenValueRoundedDown(uint256 amount, uint256 tslaPrice, uint256 usdcPrice) public {
         amount = bound(amount, 100e18, 1_000_000e18);
         tslaPrice = bound(tslaPrice, 2e8, 10_000e8);
@@ -361,7 +333,6 @@ contract dTSLATest is Test {
 
         assertEq(token.balanceOf(alice), 0);
         assertEq(USDC.balanceOf(alice), payout);
-        // Cross-multiplied so the check itself does no rounding
         assertLe(payout * token.getUsdcPrice(), usdValue * 1e6);
         assertGt((payout + 1) * token.getUsdcPrice(), usdValue * 1e6);
     }

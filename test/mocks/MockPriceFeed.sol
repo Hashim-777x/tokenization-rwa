@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.25;
 
-/// @dev Stands in for a Chainlink price feed with 8 decimals.
 contract MockPriceFeed {
     int256 private s_price;
     uint256 private s_updatedAt;

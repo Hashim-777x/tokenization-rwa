@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.25;
 
-/// @dev Stands in for the Chainlink Functions router. Request IDs are 1, 2, 3...
+// request ids are 1, 2, 3...
 contract MockRouter {
     error GasLimitTooBig(uint32 limit);
 
