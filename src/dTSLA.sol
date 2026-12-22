@@ -37,8 +37,8 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     }
 
     string private s_mintSourceCode; // The source code for the Chainlink Functions request
-    uint256 private s_portfolioBalance; // Total supply of dTSLA tokens
-    string private s_redeemSourceCode; // To track the amount for the most recent request
+    uint256 private s_portfolioBalance; // Last Alpaca account value reported by the oracle, in USD with 18 decimals
+    string private s_redeemSourceCode; // The source code for the Chainlink Functions request to redeem
 
     uint8 constant donHostedSecretsSlotID = 0;
     uint64 private s_donHostedSecretsVersion; // Printed by functions/uploadSecrets.js after each upload
@@ -48,19 +48,18 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
 
     uint256 constant PRECISION = 1e18; // dTSLA amounts, prices and USD values have 18 decimals
     uint256 constant USDC_PRECISION = 1e6; // USDC has 6 decimals
-    address constant SEPOLIA_FUNCTIONS_ROUTER = 0xb83E47C2bC239B3bf370bc41e1459A34b41238D0; // address for the Sepolia Oracle
+    address constant SEPOLIA_FUNCTIONS_ROUTER = 0xb83E47C2bC239B3bf370bc41e1459A34b41238D0; // Chainlink Functions router on Sepolia
     bytes32 constant DON_ID = hex"66756e2d657468657265756d2d7365706f6c69612d3100000000000000000000";
-    uint32 constant GAS_LIMIT = 3_000_000; // Collateral ratio (e.g., 150% collateralization)
-    uint256 constant COLLATERAL_RATIO = 200;
+    uint32 constant GAS_LIMIT = 3_000_000; // Gas the router may spend calling fulfillRequest()
+    uint256 constant COLLATERAL_RATIO = 200; // 200%: every $1 of dTSLA needs $2 of collateral
     uint256 constant COLLATERAL_PRECISION = 100; // Precision for collateral ratio calculations
-    address constant SEPOLIA_TSLA_PRICE_FEED = 0xc59E3633BAAC79493d908e63626716e204A45EdF;
+    address constant SEPOLIA_TSLA_PRICE_FEED = 0xc59E3633BAAC79493d908e63626716e204A45EdF; // Placeholder: this is the LINK/USD feed, not TSLA
     address constant SEPOLIA_USDC_PRICE_FEED = 0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E;
-    address constant SEPOLIA_USDC = 0xbAEA218C8EE122960D54c63CF03C098723e82fB0; //0x0e9775857D16Ab2CCD25D380f3eFCED861d11153 // contract address for USDC on Sepolia testnet
-    uint256 constant ADDITIONAL_FEED_PRECISION = 1e10; // Assuming the price feed returns price with 8 decimals
+    address constant SEPOLIA_USDC = 0xbAEA218C8EE122960D54c63CF03C098723e82fB0; // Test token (symbol MTK, 6 decimals) standing in for USDC
+    uint256 constant ADDITIONAL_FEED_PRECISION = 1e10; // Scales feed prices from 8 to 18 decimals
     uint256 constant MAX_PRICE_AGE = 25 hours; // The USDC feed updates at least every 24 hours, plus 1 hour of slack
     uint256 constant MINIMUM_WITHDRAWL_AMOUNT = 100e6; // Smallest redemption, in USDC (100 USDC)
     uint64 immutable i_subId; // Chainlink subscription ID for billing
-    // The source code for the Chainlink Functions request to redeem
 
     constructor(string memory mintSourceCode, uint64 subId, string memory redeemSourceCode)
         ConfirmedOwner(msg.sender)
@@ -72,15 +71,13 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         s_redeemSourceCode = redeemSourceCode;
     }
 
-    // Send a request to the Oracle to check the user's Alpaca account
-    // The Oracle will perform an HTTP request to the Alpaca API and verify the stock purchase
-    // The Oracle will then sign a cryptographic proof of the result and call _mintFulFillRequest()
-
     // Secrets uploaded to the DON expire, and every new upload gets a new version
     function setDonHostedSecretsVersion(uint64 version) external onlyOwner {
         s_donHostedSecretsVersion = version;
     }
 
+    // Asks the oracle for the value of the owner's Alpaca account.
+    // The router later calls fulfillRequest() with the result, and that is where the mint happens.
     function sendMintRequest(uint256 amount) external onlyOwner returns (bytes32) {
         if (s_donHostedSecretsVersion == 0) {
             revert dTSLA__SecretsVersionNotSet();
@@ -145,8 +142,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     function withdraw() external {
         uint256 amountToWithdraw = s_userToWithdrawlAmount[msg.sender];
         s_userToWithdrawlAmount[msg.sender] = 0; // Reset the pending withdrawal amount
-        // In a real implementation, you would transfer USDC to the user here using an ERC20 transfer
-        bool success = ERC20(0xbAEA218C8EE122960D54c63CF03C098723e82fB0).transfer(msg.sender, amountToWithdraw); // Example: Transfer USDC to the user
+        bool success = ERC20(SEPOLIA_USDC).transfer(msg.sender, amountToWithdraw);
         if (!success) {
             revert dTSLA__FailedToTransferUSDC();
         }
@@ -174,14 +170,13 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     }
 
     function _getCollateralRatioAdjustedTotalBalance(uint256 amountOfTokensToMint) internal view returns (uint256) {
-        // For simplicity, let's assume 1 dTSLA token represents $100 worth of TSLA shares
-        // and we require a collateral ratio of 150% to ensure safety.
+        // 1 dTSLA tracks the price of 1 TSLA share
         uint256 calculatedCollateralValue = getCalculatedNewTotalValue(amountOfTokensToMint); // Value of the dTSLA tokens in USD
         return (calculatedCollateralValue * COLLATERAL_RATIO) / COLLATERAL_PRECISION; // Adjust for collateral ratio
     }
 
     function getCalculatedNewTotalValue(uint256 amountOfTokensToMint) public view returns (uint256) {
-        return ((totalSupply() + amountOfTokensToMint) * getTSLAPrice() / PRECISION); // Assuming price feed returns price with 18 decimals
+        return ((totalSupply() + amountOfTokensToMint) * getTSLAPrice() / PRECISION); // USD value of all dTSLA after the mint, 18 decimals
     }
 
     function getUsdcValueOfUsd(uint256 usdAmount) public view returns (uint256) {

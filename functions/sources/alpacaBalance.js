@@ -26,4 +26,4 @@ const portfolioBalance = response[0].data.portfolio_value; // ← get first elem
 console.log("Alpaca Portfolio Value:", `$${ portfolioBalance}`);
 return Functions.encodeUint256(Math.round(portfolioBalance * 1000000000000000000)) ;
 
-// this will call the alpaca api to get the account information and return the portfolio value in cents as uint256
+// this will call the alpaca api to get the account information and return the portfolio value in USD with 18 decimals as uint256
