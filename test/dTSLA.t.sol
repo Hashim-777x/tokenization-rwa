@@ -72,6 +72,17 @@ contract dTSLATest is Test {
         token.sendMintRequest(1e18);
     }
 
+    function test_mint_requestCannotBeMintedAgainByOwner() public {
+        bytes32 requestId = token.sendMintRequest(1e18);
+        _fulfill(requestId, 1000e18);
+
+        // finishMint() used to mint the same request again on every call.
+        (bool success,) = address(token).call(abi.encodeWithSignature("finishMint()"));
+
+        assertFalse(success);
+        assertEq(token.totalSupply(), 1e18);
+    }
+
     function test_fulfill_revertsWhenCallerIsNotRouter() public {
         bytes32 requestId = token.sendMintRequest(1e18);
         vm.expectRevert(FunctionsClient.OnlyRouterCanFulfill.selector);

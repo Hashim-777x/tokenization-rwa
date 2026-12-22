@@ -28,7 +28,6 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
 
     string private s_mintSourceCode; // The source code for the Chainlink Functions request
     uint256 private s_portfolioBalance; // Total supply of dTSLA tokens
-    bytes32 private s_mostRecentRequestId; // To track the most recent request ID for minting
     string private s_redeemSourceCode; // To track the amount for the most recent request
 
     uint8 constant donHostedSecretsSlotID = 0;
@@ -70,7 +69,6 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         req.addDONHostedSecrets(donHostedSecretsSlotID, donHostedSecretsVersion);
         bytes32 requestId = _sendRequest(req.encodeCBOR(), i_subId, GAS_LIMIT, DON_ID);
         s_requestIdToRequest[requestId] = dTslaRequest(amount, msg.sender, MinOrRedeem.mint);
-        s_mostRecentRequestId = requestId; // new line to track the most recent request ID for minting
         return requestId;
     }
 
@@ -103,7 +101,6 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
 
         bytes32 requestId = _sendRequest(req.encodeCBOR(), i_subId, GAS_LIMIT, DON_ID);
         s_requestIdToRequest[requestId] = dTslaRequest(amountdTsla, msg.sender, MinOrRedeem.redeem);
-        s_mostRecentRequestId = requestId;
         _burn(msg.sender, amountdTsla); // Burn the dTSLA tokens immediately to prevent double spending while waiting for Oracle response
     }
 
@@ -142,16 +139,6 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         } else {
             _redeemFulFillRequest(requestId, response);
         }
-    }
-
-    function finishMint() external onlyOwner {
-        uint256 amountOfTokensToMint = s_requestIdToRequest[s_mostRecentRequestId].amountOfToken;
-
-        if (_getCollateralRatioAdjustedTotalBalance(amountOfTokensToMint) > s_portfolioBalance) {
-            revert dTSLA__NotEnoughCollateral();
-        }
-
-        _mint(s_requestIdToRequest[s_mostRecentRequestId].requester, amountOfTokensToMint);
     }
 
     function _getCollateralRatioAdjustedTotalBalance(uint256 amountOfTokensToMint) internal view returns (uint256) {
