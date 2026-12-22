@@ -75,6 +75,20 @@ contract dTSLATest is Test {
         _fulfill(requestId, 200e18 - 1);
     }
 
+    /// @dev The first mint is the most expensive callback, because every storage slot starts empty.
+    function test_mint_callbackFitsInGasLimit() public {
+        bytes32 requestId = token.sendMintRequest(1e18);
+        uint32 gasLimit = MockRouter(ROUTER).MAX_CALLBACK_GAS();
+
+        // A real callback is its own transaction, so it starts with cold storage
+        vm.cool(address(token));
+        vm.cool(address(TSLA_FEED));
+        vm.prank(ROUTER);
+        token.handleOracleFulfillment{gas: gasLimit}(requestId, abi.encode(1000e18), "");
+
+        assertEq(token.balanceOf(address(this)), 1e18);
+    }
+
     function test_mint_revertsWhenSecretsVersionNotSet() public {
         dTSLA fresh = new dTSLA("mint source", 1, "redeem source");
         vm.expectRevert(dTSLA.dTSLA__SecretsVersionNotSet.selector);

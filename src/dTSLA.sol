@@ -50,7 +50,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     uint256 constant USDC_PRECISION = 1e6; // USDC has 6 decimals
     address constant SEPOLIA_FUNCTIONS_ROUTER = 0xb83E47C2bC239B3bf370bc41e1459A34b41238D0; // Chainlink Functions router on Sepolia
     bytes32 constant DON_ID = hex"66756e2d657468657265756d2d7365706f6c69612d3100000000000000000000";
-    uint32 constant GAS_LIMIT = 3_000_000; // Gas the router may spend calling fulfillRequest()
+    uint32 constant GAS_LIMIT = 300_000; // Gas for the fulfillRequest() callback. 300,000 is the most the router allows by default
     uint256 constant COLLATERAL_RATIO = 200; // 200%: every $1 of dTSLA needs $2 of collateral
     uint256 constant COLLATERAL_PRECISION = 100; // Precision for collateral ratio calculations
     address constant SEPOLIA_TSLA_PRICE_FEED = 0xc59E3633BAAC79493d908e63626716e204A45EdF; // Placeholder: this is the LINK/USD feed, not TSLA
