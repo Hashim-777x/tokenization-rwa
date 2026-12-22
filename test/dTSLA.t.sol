@@ -165,6 +165,11 @@ contract dTSLATest is Test {
         token.sendRedeemRequest(0.99e18); // $99, and the minimum is $100
     }
 
+    function test_usdcValue_goesUpWhenUsdcPriceGoesDown() public {
+        USDC_FEED.set(0.5e8, block.timestamp); // $0.50
+        assertEq(token.getUsdcValueOfUsd(100e18), 200e18); // $100 buys 200 USDC
+    }
+
     function test_redeem_revertsWhenBalanceTooLow() public {
         _giveTokens(alice, 1e18);
         vm.prank(alice);

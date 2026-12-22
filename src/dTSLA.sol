@@ -91,7 +91,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     }
 
     function sendRedeemRequest(uint256 amountdTsla) external {
-        uint256 amountTslaInUsd = getUsdcValueOfUsdc(getUsdValueOfTsla(amountdTsla)); // Convert dTSLA amount to USD value}
+        uint256 amountTslaInUsd = getUsdcValueOfUsd(getUsdValueOfTsla(amountdTsla)); // Convert dTSLA amount to USD value}
         if (amountTslaInUsd < MINIMUM_WITHDRAWL_AMOUNT) {
             revert dTSLA__DOesNotMeetMinimumWithdrawlAmount();
         }
@@ -155,8 +155,8 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         return ((totalSupply() + amountOfTokensToMint) * getTSLAPrice() / PRECISION); // Assuming price feed returns price with 18 decimals
     }
 
-    function getUsdcValueOfUsdc(uint256 usdAmount) public view returns (uint256) {
-        return (usdAmount * getUsdcPrice()) / PRECISION; // Convert USDC amount to USD value
+    function getUsdcValueOfUsd(uint256 usdAmount) public view returns (uint256) {
+        return (usdAmount * PRECISION) / getUsdcPrice(); // Convert USD value to USDC amount
     }
 
     function getUsdValueOfTsla(uint256 tslaAmount) public view returns (uint256) {
