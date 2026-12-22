@@ -16,6 +16,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     error dTSLA__FailedToTransferUSDC();
     error dTSLA__InvalidPrice();
     error dTSLA__StalePrice();
+    error dTSLA__SecretsVersionNotSet();
 
     event MintRequested(bytes32 indexed requestId, address indexed requester, uint256 amountOfToken);
     event MintFulfilled(bytes32 indexed requestId, address indexed requester, uint256 amountOfToken);
@@ -40,7 +41,7 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
     string private s_redeemSourceCode; // To track the amount for the most recent request
 
     uint8 constant donHostedSecretsSlotID = 0;
-    uint64 constant donHostedSecretsVersion = 1772782083; // from alchemy fuctions
+    uint64 private s_donHostedSecretsVersion; // Printed by functions/uploadSecrets.js after each upload
 
     mapping(bytes32 requestId => dTslaRequest request) private s_requestIdToRequest; // Mapping to track pending requests by their ID
     mapping(address user => uint256 pendingWithdrawlAmount) private s_userToWithdrawlAmount; // Mapping to track the amount of USDC a user can withdraw after redeeming dTSLA
@@ -70,14 +71,23 @@ contract dTSLA is ConfirmedOwner, FunctionsClient, ERC20 {
         i_subId = subId;
         s_redeemSourceCode = redeemSourceCode;
     }
+
     // Send a request to the Oracle to check the user's Alpaca account
     // The Oracle will perform an HTTP request to the Alpaca API and verify the stock purchase
     // The Oracle will then sign a cryptographic proof of the result and call _mintFulFillRequest()
 
+    // Secrets uploaded to the DON expire, and every new upload gets a new version
+    function setDonHostedSecretsVersion(uint64 version) external onlyOwner {
+        s_donHostedSecretsVersion = version;
+    }
+
     function sendMintRequest(uint256 amount) external onlyOwner returns (bytes32) {
+        if (s_donHostedSecretsVersion == 0) {
+            revert dTSLA__SecretsVersionNotSet();
+        }
         FunctionsRequest.Request memory req;
         req.initializeRequestForInlineJavaScript(s_mintSourceCode);
-        req.addDONHostedSecrets(donHostedSecretsSlotID, donHostedSecretsVersion);
+        req.addDONHostedSecrets(donHostedSecretsSlotID, s_donHostedSecretsVersion);
         bytes32 requestId = _sendRequest(req.encodeCBOR(), i_subId, GAS_LIMIT, DON_ID);
         s_requestIdToRequest[requestId] = dTslaRequest(amount, msg.sender, MinOrRedeem.mint);
         emit MintRequested(requestId, msg.sender, amount);

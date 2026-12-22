@@ -34,6 +34,7 @@ contract dTSLATest is Test {
 
         // The test contract deploys the token, so it is the owner.
         token = new dTSLA("mint source", 1, "redeem source");
+        token.setDonHostedSecretsVersion(123);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -72,6 +73,28 @@ contract dTSLATest is Test {
         bytes32 requestId = token.sendMintRequest(1e18);
         vm.expectRevert(dTSLA.dTSLA__NotEnoughCollateral.selector);
         _fulfill(requestId, 200e18 - 1);
+    }
+
+    function test_mint_revertsWhenSecretsVersionNotSet() public {
+        dTSLA fresh = new dTSLA("mint source", 1, "redeem source");
+        vm.expectRevert(dTSLA.dTSLA__SecretsVersionNotSet.selector);
+        fresh.sendMintRequest(1e18);
+    }
+
+    function test_mint_sendsLatestSecretsVersion() public {
+        token.setDonHostedSecretsVersion(456);
+        token.sendMintRequest(1e18);
+
+        FunctionsRequest.Request memory expected;
+        expected.initializeRequestForInlineJavaScript("mint source");
+        expected.addDONHostedSecrets(0, 456);
+        assertEq(MockRouter(ROUTER).lastData(), expected.encodeCBOR());
+    }
+
+    function test_setSecretsVersion_revertsWhenCallerIsNotOwner() public {
+        vm.prank(alice);
+        vm.expectRevert("Only callable by owner");
+        token.setDonHostedSecretsVersion(456);
     }
 
     function test_mint_revertsWhenCallerIsNotOwner() public {
